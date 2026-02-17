@@ -1,0 +1,9 @@
+fastapi
+fastui
+uvicorn
+aiogram
+aiosqlite
+pydantic-settings
+python-dotenv
+python-multipart
+itsdangerous
