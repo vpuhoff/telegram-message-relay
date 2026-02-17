@@ -1,0 +1,55 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Run API (python)",
+            "type": "shell",
+            "command": "python -m uvicorn main:app --reload --port 8001",
+            "group": "build",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Run API (pipenv)",
+            "type": "shell",
+            "command": "pipenv run uvicorn main:app --reload --port 8001",
+            "group": "build",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Test: pytest (all)",
+            "type": "shell",
+            "command": "python -m pytest -q",
+            "group": "test",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Test: pytest (all, pipenv)",
+            "type": "shell",
+            "command": "pipenv run pytest -q",
+            "group": "test",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Test: pytest (current file)",
+            "type": "shell",
+            "command": "python -m pytest -q \"${file}\"",
+            "group": "test",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": []
+        }
+    ]
+}
