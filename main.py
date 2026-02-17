@@ -167,7 +167,11 @@ async def html_landing():
         
         /* Form Styling */
         form { display: flex; gap: 10px; padding: 15px; background: #f8f9fa; border-top: 1px solid #eee; align-items: center; }
-        form > div { flex-grow: 1; margin-bottom: 0 !important; }
+        /* Override FastUI/Bootstrap grid classes that constrict width */
+        .chat-container form { width: 100% !important; max-width: 100% !important; flex: 0 0 100% !important; }
+        .chat-container .row { width: 100% !important; margin: 0 !important; }
+        
+        form > div { flex-grow: 1; margin-bottom: 0 !important; width: 100%; }
         form input { width: 100%; border: 1px solid #ced4da; border-radius: 4px; padding: 6px 12px; }
         form label { display: none; }
         form .form-text { display: none; }
