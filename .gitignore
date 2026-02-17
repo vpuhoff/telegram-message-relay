@@ -1,3 +1,6 @@
 .env
 chat.db
 *.pyc
+data/
+deploy/certs/*
+!deploy/certs/.gitkeep

@@ -13,6 +13,50 @@ This project implements a secure, anonymous two-way chat bridge between a web in
 - Python 3.10+
 - A Telegram Bot Token (from [@BotFather](https://t.me/BotFather))
 
+## Quick Production Deploy (Linux + Docker)
+
+This repository now includes a Docker-based deployment stack:
+- `app` container: FastAPI + Telegram bot (`uvicorn main:app`)
+- `nginx` container: HTTPS termination and reverse proxy
+- SQLite persistence via bind mount: `./data/chat.db`
+
+### One-click installer
+
+Use the bootstrap script:
+```bash
+chmod +x scripts/install.sh
+./scripts/install.sh
+```
+
+The script will:
+1. Ask deployment questions (`HOST`, ports, `BOT_TOKEN`, `SECRET_KEY`).
+2. Configure `.env`.
+3. Generate nginx TLS config from template.
+4. Start Docker Compose services.
+
+### Supported TLS modes
+
+1. **Existing certificate files**
+   - You provide paths to `fullchain` and `privkey`.
+   - Files are copied into `deploy/certs/`.
+
+2. **Let's Encrypt (Certbot)**
+   - You provide domain and contact email.
+   - Script requests certificate and then starts nginx with issued certs.
+
+### Manual Docker commands
+
+```bash
+docker compose config
+docker compose up -d --build
+docker compose logs -f
+```
+
+For Let's Encrypt renew:
+```bash
+docker compose --profile letsencrypt run --rm certbot renew --webroot -w /var/www/certbot
+```
+
 ## Setup
 
 1.  **Clone the repository** (if not already done).
@@ -66,7 +110,10 @@ This project implements a secure, anonymous two-way chat bridge between a web in
 - This is not "full" end-to-end encryption across Telegram. Server decrypts payloads before forwarding to Telegram.
 - This protects message payloads on the browser-server segment from passive interception.
 - Use HTTPS in production. Without HTTPS, an active MITM can inject JavaScript and steal secrets.
+- Deployment fails fast if `SECRET_KEY` is missing or insecure.
 
 ## Troubleshooting
 - **Bot not responding**: Ensure `BOT_TOKEN` is correct in `.env`.
 - **Database errors**: Delete `chat.db` to reset the database if schema changes cause issues.
+- **Nginx fails to start with SSL errors**: verify certificate/key paths and regenerated `deploy/nginx/conf.d/site.conf`.
+- **Let's Encrypt issuance fails**: ensure your domain resolves to the server and port `80` is reachable from the internet.
