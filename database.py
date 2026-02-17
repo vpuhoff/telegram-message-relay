@@ -31,9 +31,9 @@ class SessionModel(BaseModel):
 
 async def init_db():
     async with aiosqlite.connect(DB_NAME) as db:
-        # For MVP, drop tables to apply schema changes
-        await db.execute("DROP TABLE IF EXISTS messages")
-        await db.execute("DROP TABLE IF EXISTS sessions")
+        # For MVP, drop tables to apply schema changes - REMOVED for persistence
+        # await db.execute("DROP TABLE IF EXISTS messages")
+        # await db.execute("DROP TABLE IF EXISTS sessions")
         
         await db.execute("""
             CREATE TABLE IF NOT EXISTS messages (
@@ -93,9 +93,14 @@ async def add_message(session_id: str, chat_id: int, thread_id: str, direction: 
             (session_id, chat_id, thread_id, direction.value, text)
         )
         if direction == Direction.WEB_TO_TG:
+             # Upsert session to ensure it exists (e.g. after restart) and update last_active
              await db.execute(
-                "UPDATE sessions SET last_active = CURRENT_TIMESTAMP WHERE session_id = ?",
-                (session_id,)
+                """
+                INSERT INTO sessions (session_id, chat_id, thread_id, last_active) 
+                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(session_id) DO UPDATE SET last_active=CURRENT_TIMESTAMP
+                """,
+                (session_id, chat_id, thread_id)
             )
         await db.commit()
 

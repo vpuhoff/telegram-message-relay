@@ -86,26 +86,27 @@ async def chat_interface(chat_id: int, thread_id: str, hash_val: str, request: R
     # Fetch messages
     messages = await get_messages(thread_id)
     
+    
     return [
         c.Page(
             components=[
-                c.Heading(text="Anonymous Chat", level=2),
                 c.Div(components=[
+                    c.Heading(text="Anonymous Chat", level=2, class_name="text-center mb-4"),
                     c.Div(components=[
-                        c.Text(text=f"{msg.direction}: {msg.text}") 
-                        # Better UI: Bubble based on direction
-                        # c.Div(text=msg.text, class_name="bubble-left" if msg.direction...)
-                    ], class_name="message-line") for msg in messages
-                ], class_name="message-list"),
-                
-                c.ModelForm(model=MessageForm, submit_url=f"/api/chat/{chat_id}/{thread_id}/{hash_val}/send"),
-                
-                # Polling / Refresh
-
-                c.Button(text="Refresh Messages", on_click=GoToEvent(url=f"/chat/{chat_id}/{thread_id}/{hash_val}?refresh={str(uuid.uuid4())}"), class_name="refresh-btn"),
-                
-                # Auto-refresh hint (FastUI doesn't support passive polling easily without custom component)
-                c.Div(components=[c.Text(text="Click refresh to see new messages.")], class_name="text-muted")
+                        c.Div(components=[
+                            c.Div(
+                                components=[c.Text(text=msg.text)], 
+                                class_name=f"message-bubble {'bubble-user' if msg.direction == Direction.WEB_TO_TG else 'bubble-bot'}"
+                            )
+                        ], class_name=f"d-flex {'justify-content-end' if msg.direction == Direction.WEB_TO_TG else 'justify-content-start'}")
+                        for msg in messages
+                    ], class_name="message-list"),
+                    
+                    c.ModelForm(model=MessageForm, submit_url=f"/api/chat/{chat_id}/{thread_id}/{hash_val}/send", display_mode='page'),
+                    
+                    # Hidden Refresh Button (clicked by script)
+                    c.Button(text="Refresh", on_click=GoToEvent(url=f"/chat/{chat_id}/{thread_id}/{hash_val}?refresh={str(uuid.uuid4())}"), class_name="refresh-btn"),
+                ], class_name="chat-container")
             ]
         )
     ]
@@ -147,7 +148,32 @@ async def send_message(chat_id: int, thread_id: str, hash_val: str, form: Annota
 @app.get("/{path:path}")
 async def html_landing():
     html = prebuilt_html(title="Anonymous Chat")
-    # Inject auto-refresh script
+    # Inject custom CSS and auto-refresh script
+    style = """
+    <style>
+        body { background-color: #f8f9fa; margin: 0; overflow: hidden; } /* Hide body scroll, use inner scroll */
+        
+        /* Override FastUI generic container styles to remove spacing */
+        .container, .container-fluid { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
+        div[class*="mt-"], div[class*="py-"], div[class*="pt-"] { margin-top: 0 !important; padding-top: 0 !important; }
+        
+        .chat-container { max-width: 600px; margin: 0 auto; background: white; height: 100vh; display: flex; flex-direction: column; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        .message-list { flex-grow: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+        .message-bubble { max-width: 80%; padding: 10px 15px; border-radius: 15px; position: relative; word-wrap: break-word; }
+        .bubble-user { background-color: #007bff; color: white; border-bottom-right-radius: 5px; align_self: flex-end; }
+        .bubble-bot { background-color: #e9ecef; color: #333; border-bottom-left-radius: 5px; align_self: flex-start; }
+        .refresh-btn { display: none !important; }
+        .text-muted { font-size: 0.8rem; text-align: center; margin-top: 5px; color: #ccc !important; }
+        
+        /* Form Styling */
+        form { display: flex; gap: 10px; padding: 15px; background: #f8f9fa; border-top: 1px solid #eee; align-items: center; }
+        form > div { flex-grow: 1; margin-bottom: 0 !important; }
+        form input { width: 100%; border: 1px solid #ced4da; border-radius: 4px; padding: 6px 12px; }
+        form label { display: none; }
+        form .form-text { display: none; }
+        form button { margin-top: 0 !important; height: 38px; }
+    </style>
+    """
     script = """
     <script>
         setInterval(() => {
@@ -158,11 +184,13 @@ async def html_landing():
             
             if (btn && !isFocused) {
                 btn.click();
-                console.log("Auto-refreshing...");
+                // Scroll to bottom after refresh if near bottom? 
+                // Hard to do with full page reload. FastUI re-renders.
             }
         }, 2000);
     </script>
     """
+    html = html.replace("</head>", f"{style}</head>")
     html = html.replace("</body>", f"{script}</body>")
     return HTMLResponse(html)
 
