@@ -11,8 +11,8 @@ import asyncio
 import logging
 import uuid
 
-from database import init_db, add_message, get_messages, create_session, get_active_session, Direction, MessageModel
-from utils import verify_chat_link, generate_session_id
+from database import init_db, add_message, get_messages, create_session, get_active_session, get_thread_secret, Direction, MessageModel
+from utils import verify_chat_link, generate_session_id, encrypt_text_for_browser, decrypt_text_from_browser
 from bot import start_bot, bot, dp, send_telegram_message
 
 # Setup logging
@@ -83,10 +83,24 @@ async def chat_interface(chat_id: int, thread_id: str, hash_val: str, request: R
              c.Button(text="Start Chat", on_click=GoToEvent(url=f"/chat/{chat_id}/{thread_id}/{hash_val}/init"))
          ])]
 
+    thread_secret = await get_thread_secret(thread_id)
+    if not thread_secret:
+        return [c.Page(components=[c.Heading(text="Encryption key not found for this thread.", level=1)])]
+
     # Fetch messages
     messages = await get_messages(thread_id)
-    
-    
+    encrypted_messages = []
+    for msg in messages:
+        try:
+            encrypted_messages.append(
+                {
+                    "direction": msg.direction,
+                    "payload": encrypt_text_for_browser(msg.text, thread_secret),
+                }
+            )
+        except Exception as exc:
+            logging.exception("Failed to encrypt message for browser: %s", exc)
+
     return [
         c.Page(
             components=[
@@ -95,11 +109,11 @@ async def chat_interface(chat_id: int, thread_id: str, hash_val: str, request: R
                     c.Div(components=[
                         c.Div(components=[
                             c.Div(
-                                components=[c.Text(text=msg.text)], 
-                                class_name=f"message-bubble {'bubble-user' if msg.direction == Direction.WEB_TO_TG else 'bubble-bot'}"
+                                components=[c.Text(text=msg["payload"])],
+                                class_name=f"message-bubble encrypted-msg {'bubble-user' if msg['direction'] == Direction.WEB_TO_TG else 'bubble-bot'}"
                             )
-                        ], class_name=f"d-flex {'justify-content-end' if msg.direction == Direction.WEB_TO_TG else 'justify-content-start'}")
-                        for msg in messages
+                        ], class_name=f"d-flex {'justify-content-end' if msg['direction'] == Direction.WEB_TO_TG else 'justify-content-start'}")
+                        for msg in encrypted_messages
                     ], class_name="message-list"),
                     
                     c.ModelForm(model=MessageForm, submit_url=f"/api/chat/{chat_id}/{thread_id}/{hash_val}/send", display_mode='page'),
@@ -135,11 +149,20 @@ async def send_message(chat_id: int, thread_id: str, hash_val: str, form: Annota
     if not cookie_session_id:
         return [c.FireEvent(event=GoToEvent(url=f"/chat/{chat_id}/{thread_id}/{hash_val}"))]
 
+    thread_secret = await get_thread_secret(thread_id)
+    if not thread_secret:
+        return [c.Page(components=[c.Heading(text="Encryption key not found for this thread.", level=1)])]
+
+    try:
+        plaintext = decrypt_text_from_browser(form.text, thread_secret)
+    except Exception:
+        return [c.Page(components=[c.Heading(text="Failed to decrypt message.", level=1)])]
+
     # Save message
-    await add_message(cookie_session_id, chat_id, thread_id, Direction.WEB_TO_TG, form.text)
+    await add_message(cookie_session_id, chat_id, thread_id, Direction.WEB_TO_TG, plaintext)
     
     # Notify Telegram
-    await send_telegram_message(chat_id, form.text, thread_id)
+    await send_telegram_message(chat_id, plaintext, thread_id)
 
     # Return UI update (clears form and refreshes list)
     return [c.FireEvent(event=GoToEvent(url=f"/chat/{chat_id}/{thread_id}/{hash_val}?refresh={str(uuid.uuid4())}"))]
@@ -180,7 +203,116 @@ async def html_landing():
     """
     script = """
     <script>
+        const keyForPath = () => {
+            const parts = window.location.pathname.split('/').filter(Boolean);
+            if (parts.length < 3 || parts[0] !== 'chat') return null;
+            const threadId = parts[2];
+            return `thread_secret_${threadId}`;
+        };
+
+        const syncSecretFromHash = () => {
+            const key = keyForPath();
+            if (!key) return;
+            if (window.location.hash && window.location.hash.length > 1) {
+                sessionStorage.setItem(key, window.location.hash.slice(1));
+                history.replaceState(null, "", window.location.pathname + window.location.search);
+            }
+        };
+
+        const getThreadSecret = () => {
+            const key = keyForPath();
+            if (!key) return null;
+            return sessionStorage.getItem(key);
+        };
+
+        const decodeB64Url = (value) => {
+            const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
+            const base64 = padded.replace(/-/g, '+').replace(/_/g, '/');
+            const raw = atob(base64);
+            return Uint8Array.from(raw, c => c.charCodeAt(0));
+        };
+
+        const encodeB64Url = (bytes) => {
+            const binary = String.fromCharCode(...bytes);
+            return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/g, '');
+        };
+
+        const importAesKey = async (secret) => crypto.subtle.importKey(
+            "raw",
+            decodeB64Url(secret),
+            { name: "AES-GCM" },
+            false,
+            ["encrypt", "decrypt"]
+        );
+
+        const encryptPayload = async (plaintext, secret) => {
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            const key = await importAesKey(secret);
+            const data = new TextEncoder().encode(plaintext);
+            const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, data);
+            return `enc:v1:${encodeB64Url(iv)}:${encodeB64Url(new Uint8Array(encrypted))}`;
+        };
+
+        const decryptPayload = async (payload, secret) => {
+            if (!payload || !payload.startsWith("enc:v1:")) return payload;
+            const parts = payload.split(":");
+            if (parts.length !== 4) return "[invalid encrypted payload]";
+            const iv = decodeB64Url(parts[2]);
+            const ciphertext = decodeB64Url(parts[3]);
+            const key = await importAesKey(secret);
+            const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+            return new TextDecoder().decode(decrypted);
+        };
+
+        const decryptVisibleMessages = async () => {
+            const secret = getThreadSecret();
+            if (!secret) return;
+            const nodes = document.querySelectorAll('.encrypted-msg');
+            for (const node of nodes) {
+                if (node.dataset.decrypted === "1") continue;
+                const raw = (node.textContent || "").trim();
+                if (!raw.startsWith("enc:v1:")) continue;
+                try {
+                    const plain = await decryptPayload(raw, secret);
+                    node.textContent = plain;
+                    node.dataset.decrypted = "1";
+                } catch (err) {
+                    node.textContent = "[decrypt error]";
+                    node.dataset.decrypted = "1";
+                }
+            }
+        };
+
+        const hookFormEncryption = () => {
+            const secret = getThreadSecret();
+            if (!secret) return;
+            const forms = document.querySelectorAll('form');
+            for (const form of forms) {
+                if (form.dataset.cryptoHooked === "1") continue;
+                form.dataset.cryptoHooked = "1";
+                form.addEventListener('submit', async (event) => {
+                    const input = form.querySelector('input[name="text"], textarea[name="text"], input, textarea');
+                    if (!input) return;
+                    const value = input.value || "";
+                    if (!value || value.startsWith("enc:v1:")) return;
+                    event.preventDefault();
+                    try {
+                        input.value = await encryptPayload(value, secret);
+                    } catch (err) {
+                        return;
+                    }
+                    form.submit();
+                });
+            }
+        };
+
+        syncSecretFromHash();
+        decryptVisibleMessages();
+        hookFormEncryption();
+
         setInterval(() => {
+            decryptVisibleMessages();
+            hookFormEncryption();
             const btn = document.querySelector('.refresh-btn');
             const input = document.querySelector('input');
             const textarea = document.querySelector('textarea');

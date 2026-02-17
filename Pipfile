@@ -13,6 +13,7 @@ pydantic-settings = "*"
 python-dotenv = "*"
 python-multipart = "*"
 itsdangerous = "*"
+cryptography = "*"
 
 [dev-packages]
 

@@ -9,8 +9,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
 from dotenv import load_dotenv
 
-from utils import generate_chat_link
-from database import add_message, get_active_session, Direction
+from utils import build_chat_link_with_fragment, generate_thread_secret_b64
+from database import add_message, get_active_session, Direction, upsert_thread_secret
 
 load_dotenv()
 
@@ -38,7 +38,9 @@ class ReplyState(StatesGroup):
 async def command_start_handler(message: Message):
     chat_id = message.chat.id
     thread_id = str(uuid.uuid4())
-    link = generate_chat_link(BASE_URL, chat_id, thread_id)
+    thread_secret = generate_thread_secret_b64()
+    await upsert_thread_secret(thread_id, thread_secret)
+    link = build_chat_link_with_fragment(BASE_URL, chat_id, thread_id, thread_secret)
     await message.answer(f"Hash link for anonymous chat:\n{link}")
 
 @router.callback_query(F.data.startswith("reply_"))

@@ -58,6 +58,13 @@ async def init_db():
             )
         """)
         await db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_thread_id ON sessions(thread_id);")
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS thread_secrets (
+                thread_id TEXT PRIMARY KEY,
+                secret_b64 TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         await db.commit()
 
 async def create_session(session_id: str, chat_id: int, thread_id: str):
@@ -82,6 +89,27 @@ async def get_active_session(thread_id: str) -> Optional[str]:
         async with db.execute(
             "SELECT session_id FROM sessions WHERE thread_id = ? ORDER BY last_active DESC LIMIT 1",
             (thread_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+            return row[0] if row else None
+
+async def upsert_thread_secret(thread_id: str, secret_b64: str):
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute(
+            """
+            INSERT INTO thread_secrets (thread_id, secret_b64)
+            VALUES (?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET secret_b64=excluded.secret_b64
+            """,
+            (thread_id, secret_b64),
+        )
+        await db.commit()
+
+async def get_thread_secret(thread_id: str) -> Optional[str]:
+    async with aiosqlite.connect(DB_NAME) as db:
+        async with db.execute(
+            "SELECT secret_b64 FROM thread_secrets WHERE thread_id = ? LIMIT 1",
+            (thread_id,),
         ) as cursor:
             row = await cursor.fetchone()
             return row[0] if row else None
